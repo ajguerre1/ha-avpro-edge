@@ -9,9 +9,9 @@ created: 2026-08-28
 
 # Project Planning & Task Breakdown
 
-Requirements: `docs/ai/requirements/2026-08-28-feature-avpro-matrix.md`
-Design: `docs/ai/design/2026-08-28-feature-avpro-matrix.md`
-Testing: `docs/ai/testing/2026-08-28-feature-avpro-matrix.md`
+Requirements: `docs/requirements/2026-08-28-feature-avpro-matrix.md`
+Design: `docs/design/2026-08-28-feature-avpro-matrix.md`
+Testing: `docs/testing/2026-08-28-feature-avpro-matrix.md`
 
 ## Milestones
 
@@ -26,7 +26,7 @@ Testing: `docs/ai/testing/2026-08-28-feature-avpro-matrix.md`
 - [x] **M-G — Control-system parity.** Input hot plug reset and `send_command`, so the driver can go.
       Added 2026-08-29 with goal G6; it did not exist when this plan was written.
 - [x] **M-F — Verified on the live unit** and released. *(Complete 2026-08-29 at **0.3.1**. Every
-      item on `docs/ai/deployment/live-verification-checklist.md` has been run against the hardware,
+      item on `docs/deployment/live-verification-checklist.md` has been run against the hardware,
       including the five needing a person at the matrix, and `DEFERRED` in the traceability module
       is empty. The pass found **five defects the green suite could not reach** — see the checklist
       and the Execution Results in the testing doc. Three of them lived on paths that run only
@@ -97,7 +97,7 @@ Legend: **[A]** agent action · **[U]** user action (live-device confirmation).
 | F1 | **[A]** Full offline + CI suite green | — | E6 | all |
 | F2 | **[U]** Confirm a live-write window, then verify routing, stream toggle and push latency on the real unit | — | F1 | T-L1..T-L3 |
 | F3 | **[A]** Public-repo audit by enumeration; version bump; release tag | — | F2 | S7 |
-| F4 | **[A]** Tracked in the deployment plan alongside the other live checks | — | F3 | — |
+| F4 | **[A]** Tracked in `docs/deployment/live-verification-checklist.md` alongside the other live checks | — | F3 | — |
 
 ## Work completed ahead of the docs
 

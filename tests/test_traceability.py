@@ -1,7 +1,7 @@
 """Every scenario the testing doc declares is either implemented or explicitly deferred.
 
 This exists because of a specific failure. **T-T1** -- "both clients satisfy ``Transport``" -- was
-written into ``docs/ai/testing/`` when the transport seam was designed, and then never
+written into ``docs/testing/`` when the transport seam was designed, and then never
 implemented. Nothing noticed. The gap surfaced only when ``connected`` turned out to be missing
 from ``HttpTransport``: a latent ``AttributeError`` on the fallback path, which is the path that
 runs when something has *already* gone wrong.
@@ -30,7 +30,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TESTING_DOC = ROOT / "docs" / "ai" / "testing" / "2026-08-28-feature-avpro-matrix.md"
+TESTING_DOC = ROOT / "docs" / "testing" / "2026-08-28-feature-avpro-matrix.md"
 TESTS = ROOT / "tests"
 
 #: ``T-`` followed by a category and a number: ``T-R1``, ``T-X4``, ``T-N12``.

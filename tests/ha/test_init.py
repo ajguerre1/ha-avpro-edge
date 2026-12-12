@@ -40,7 +40,11 @@ async def test_the_device_is_registered_with_its_identity(
     hass: HomeAssistant, loaded_entry
 ) -> None:
     registry = dr.async_get(hass)
-    device = registry.async_get_device(identifiers={(DOMAIN, loaded_entry.entry_id)})
+    # Not async_get_device: Home Assistant deprecates it (it goes in 2027.8) and raises when a test
+    # calls it.
+    device = registry.async_get_device_by_identifier(
+        (DOMAIN, loaded_entry.entry_id), loaded_entry.entry_id
+    )
     assert device is not None
     assert device.manufacturer == "AVPro Edge"
     assert device.model == "AC-MX44-AUHD"

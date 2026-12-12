@@ -16,6 +16,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 _COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / "ha_avpro_edge"
 _AVPRO = _COMPONENT / "avpro"
 
@@ -71,3 +73,24 @@ def _home_assistant_is_importable() -> bool:
 #: The whole directory is named rather than a glob inside it: a glob still lets pytest descend far
 #: enough to load ``tests/ha/conftest.py``, which is itself the thing that cannot be imported.
 collect_ignore: list[str] = [] if _home_assistant_is_importable() else ["ha"]
+
+
+@pytest.fixture(autouse=True)
+def _honour_enable_socket(request: pytest.FixtureRequest) -> None:
+    """Give a module marked ``enable_socket`` its sockets, whatever order the plugins load in.
+
+    pytest-socket reads the marker in its ``pytest_runtest_setup`` hook, and
+    pytest-homeassistant-custom-component disables sockets in its own, without looking at the
+    marker. Hooks run in reverse order of registration, and that order comes from how pip laid
+    out the environment. With pytest-socket 0.7.0 the Home Assistant hook ran first and the marker
+    won; with 0.8.1 it ran last, and every marked test was refused its socket. A fixture runs
+    after every setup hook, so this one has the last word. On the development box pytest-socket
+    isn't installed and nothing blocks a socket.
+    """
+    if request.node.get_closest_marker("enable_socket") is None:
+        return
+    try:
+        import pytest_socket
+    except ImportError:
+        return
+    pytest_socket.enable_socket()

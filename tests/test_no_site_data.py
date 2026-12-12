@@ -8,9 +8,10 @@ Two layers:
 
 * **Addresses.** Only documentation and loopback ranges are allowed to appear in any committed
   file. A real RFC1918 address that is not one of the fixtures' invented ones fails.
-* **Named terms.** If ``local/site-terms.txt`` exists it is read as a newline-separated denylist
-  and every term is searched for, case-insensitively. That file is gitignored, so the denylist
-  itself never enters the repo -- which is the whole point, since the terms are the secret.
+* **Named terms.** If ``local/site-terms.txt`` exists, in this checkout or, from a worktree, in
+  the main checkout, it is read as a newline-separated denylist and every term is searched for,
+  case-insensitively. That file is gitignored, so the denylist itself never enters the repo --
+  which is the whole point, since the terms are the secret. Without it, the check says it is off.
 
 The method matters as much as the check. Auditing by grepping for values already known misses
 whatever was not thought of; this enumerates every committed file instead.
@@ -22,7 +23,12 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
+
+#: The gitignored denylist, relative to a checkout's root.
+DENYLIST = Path("local") / "site-terms.txt"
 
 #: Addresses that may appear. 10.0.0.x and 255.255.255.0 are the fake device's invented network,
 #: 192.0.2.x is the TEST-NET-1 documentation range, and 127.0.0.1 is loopback.
@@ -121,15 +127,84 @@ def test_no_unexpected_mac_address_is_committed() -> None:
     assert not offenders, "MAC address in a public repo:\n" + "\n".join(offenders)
 
 
+def _git_common_dir(root: Path) -> str | None:
+    """What ``git rev-parse --git-common-dir`` prints in ``root``, or None if git can't say."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return result.stdout.strip() or None
+
+
+def _find_denylist(root: Path, common_dir: str | None) -> Path | None:
+    """This checkout's ``local/site-terms.txt``, else the main checkout's, else None.
+
+    ``local/`` is gitignored, so a worktree never has its own: the denylist stays in the main
+    checkout, whose ``.git`` is the worktree's common dir. Without this, the check skipped in
+    every worktree, which is where the agents work. Git prints ``common_dir`` relative to
+    ``root`` in the main checkout and absolute in a worktree; joining handles both.
+    """
+    own = root / DENYLIST
+    if own.is_file():
+        return own
+    if common_dir is None:
+        return None
+    main = (root / common_dir).resolve().parent / DENYLIST
+    return main if main.is_file() else None
+
+
+def test_the_denylist_is_found_in_this_checkout_or_the_main_one(tmp_path: Path) -> None:
+    main = tmp_path / "main"
+    worktree = tmp_path / "worktree"
+    (main / ".git").mkdir(parents=True)
+    worktree.mkdir()
+    absolute = str(main / ".git")
+
+    # Neither checkout has one: nothing is found, so the check says it is off.
+    assert _find_denylist(worktree, absolute) is None
+    assert _find_denylist(main, ".git") is None
+    assert _find_denylist(worktree, None) is None
+
+    # Only the main checkout has one: a worktree finds it, whichever way git spells the path.
+    (main / DENYLIST).parent.mkdir()
+    (main / DENYLIST).write_text("invented\n", encoding="utf-8")
+    expected = (main / DENYLIST).resolve()
+    assert _find_denylist(worktree, absolute) == expected
+    assert _find_denylist(worktree, "../main/.git") == expected
+    assert _find_denylist(main, ".git") == main / DENYLIST
+
+    # A checkout's own list comes first.
+    (worktree / DENYLIST).parent.mkdir()
+    (worktree / DENYLIST).write_text("invented\n", encoding="utf-8")
+    assert _find_denylist(worktree, absolute) == worktree / DENYLIST
+
+
+def test_git_reports_this_checkouts_common_dir() -> None:
+    """The fallback depends on it; a git that can't say would turn the check off everywhere."""
+    common = _git_common_dir(ROOT)
+    assert common is not None
+    assert (ROOT / common).resolve().is_dir()
+
+
 def test_no_denylisted_site_term_is_committed() -> None:
     """Reads the gitignored ``local/site-terms.txt``, so the denylist never enters the repo.
 
-    Skips silently when the file is absent: a fresh clone has no local/ directory, and this must
-    not turn into a failure that trains people to ignore it.
+    Looks in this checkout, then in the main one, so it runs in a worktree too. With no denylist,
+    or an empty one, it skips and says the check is off: a fresh clone and CI have no local/, a
+    failure there would train people to ignore it, and a silent pass would read as a check run.
     """
-    denylist_path = ROOT / "local" / "site-terms.txt"
-    if not denylist_path.exists():
-        return
+    denylist_path = _find_denylist(ROOT, _git_common_dir(ROOT))
+    if denylist_path is None:
+        pytest.skip(
+            "named-terms check is off: no local/site-terms.txt in this checkout "
+            "or in the main checkout"
+        )
 
     terms = [
         line.strip().lower()
@@ -137,7 +212,7 @@ def test_no_denylisted_site_term_is_committed() -> None:
         if line.strip() and not line.startswith("#")
     ]
     if not terms:
-        return
+        pytest.skip("named-terms check is off: local/site-terms.txt lists no terms")
 
     offenders = []
     for path, text in _contents():

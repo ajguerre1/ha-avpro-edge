@@ -9,15 +9,19 @@ Notes for working on the integration itself. If you just want to use it, the
 pip install -r requirements-test.txt
 ```
 
-Install the pre-push hook, which runs the same checks CI does:
+The git hooks live in `.githooks/`. Point git at them once per clone:
 
 ```bash
-cp scripts/hooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push
+git config core.hooksPath .githooks
 ```
+
+`pre-commit` runs gitleaks on the staged changes, and refuses the commit if gitleaks isn't
+installed. `pre-push` runs `ruff check`, `ruff format --check` and the offline tests from the
+checkout's `.venv`, and skips them when there is none; CI runs them either way.
 
 `ruff check` and `ruff format --check` are two separate checks, and the second is easy to forget
 because it usually passes — right up until ruff reformats a Python block inside a Markdown file.
-The hook exists so that is caught before the push rather than after it.
+The pre-push hook exists so that is caught before the push rather than after it.
 
 ## Running the tests
 

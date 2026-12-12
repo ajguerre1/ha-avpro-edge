@@ -351,12 +351,18 @@ async def test_the_watcher_stays_quiet_while_the_socket_is_still_held(
         try:
             entry = await _setup(hass, fake)
             assert entry.runtime_data.coordinator.transport.name == "http"
+            before = fake.telnet_connections
 
             async_fire_time_changed(
                 hass, dt_util.utcnow() + timedelta(seconds=TELNET_RETRY_INTERVAL + 1)
             )
-            await hass.async_block_till_done()
+            # The probe runs as a background task, which a plain block_till_done doesn't wait
+            # for. Without this the assertions ran before the probe had failed, and the fake
+            # was torn down under the probe's connection, leaving its session task behind.
+            async with asyncio.timeout(10):
+                await hass.async_block_till_done(wait_background_tasks=True)
 
+            assert fake.telnet_connections > before, "the probe never reached the control socket"
             assert entry.runtime_data.coordinator.transport.name == "http"
             assert _issues(hass) == [f"telnet_unavailable_{entry.entry_id}"]
         finally:
