@@ -437,13 +437,12 @@ class FakeMatrix:
         elif m := re.fullmatch(r"SET KEY LOCK (ON|OFF)", command, re.I):
             st.key_lock = m[1].upper() == "ON"
             return f"KEY LOCK {m[1].upper()}\r\n"
-        elif m := re.fullmatch(r"SET LCD ON T(\d+)", command, re.I):
+        elif (m := re.fullmatch(r"SET LCD ON T(\d+)", command, re.I)) and 0 <= int(m[1]) <= 3:
             # The range is enforced because the real unit enforces it: T0-T3 were accepted and
             # T4/T5 refused with the value unchanged. A fake that accepted anything would let a
             # select offer a fifth option that fails silently on the hardware.
-            if 0 <= int(m[1]) <= 3:
-                st.lcd_timeout = int(m[1])
-                return f"LCD ON T{m[1]}\r\n"
+            st.lcd_timeout = int(m[1])
+            return f"LCD ON T{m[1]}\r\n"
         return ""
 
     async def push_telnet(self, text: str) -> None:
@@ -619,9 +618,8 @@ class FakeMatrix:
         elif m := re.fullmatch(r"O(\d+)E(\d+)", code):
             if 1 <= int(m[1]) <= n:
                 st.enhancement[int(m[1]) - 1] = int(m[2])
-        elif m := re.fullmatch(r"O(\d+)SGM(ON|OFF)", code):
-            if 1 <= int(m[1]) <= n:
-                st.test_pattern[int(m[1]) - 1] = m[2] == "ON"
+        elif (m := re.fullmatch(r"O(\d+)SGM(ON|OFF)", code)) and 1 <= int(m[1]) <= n:
+            st.test_pattern[int(m[1]) - 1] = m[2] == "ON"
 
     async def _external_changes(self) -> None:
         """Re-route output 1 periodically, as a second control system would."""

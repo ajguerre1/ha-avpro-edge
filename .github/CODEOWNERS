@@ -1,1 +1,37 @@
-* @ajguerre1
+# v3.0 critical lane (agentic-sdlc AGENTIC_SDLC.md §3).
+# GitHub reads this file from the PR's base branch, so a PR can't remove its own owner.
+# A PR that touches a path listed here merges only after ajguerre1 approves it.
+
+# Every repo
+/.github/            @ajguerre1
+/.claude/            @ajguerre1
+/.githooks/          @ajguerre1
+/AGENTS.md           @ajguerre1
+/CLAUDE.md           @ajguerre1
+/.gitleaks.toml      @ajguerre1
+/.gitleaksignore     @ajguerre1
+/.gitattributes      @ajguerre1
+# Dependency manifests, and the files that set the Home Assistant and HACS versions
+pyproject.toml       @ajguerre1
+requirements*.txt    @ajguerre1
+/hacs.json           @ajguerre1
+/custom_components/ha_avpro_edge/manifest.json  @ajguerre1
+# What gate runs: test config
+conftest.py          @ajguerre1
+
+# This project: the code that routes the AV matrix and changes its settings, which every display
+# on it depends on, and the code that decides whether it writes and over which wire
+/custom_components/ha_avpro_edge/avpro/               @ajguerre1
+/custom_components/ha_avpro_edge/coordinator.py       @ajguerre1
+/custom_components/ha_avpro_edge/media_player.py      @ajguerre1
+/custom_components/ha_avpro_edge/select.py            @ajguerre1
+/custom_components/ha_avpro_edge/switch.py            @ajguerre1
+/custom_components/ha_avpro_edge/button.py            @ajguerre1
+/custom_components/ha_avpro_edge/services.py          @ajguerre1
+/custom_components/ha_avpro_edge/services.yaml        @ajguerre1
+/custom_components/ha_avpro_edge/config_flow.py       @ajguerre1
+/custom_components/ha_avpro_edge/const.py             @ajguerre1
+/custom_components/ha_avpro_edge/__init__.py          @ajguerre1
+/custom_components/ha_avpro_edge/transport_select.py  @ajguerre1
+# The probes connect to a real matrix, and probe_lcd_keylock.py writes to it
+/scripts/                                             @ajguerre1
