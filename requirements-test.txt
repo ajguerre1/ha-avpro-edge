@@ -6,7 +6,7 @@
 # custom_components/ha_avpro_edge/avpro/ has no Home Assistant imports and its tests run
 # anywhere.
 
-pytest>=8.0
+pytest>=9.2.0
 pytest-asyncio>=0.24
 
 # Coverage is measured so the Silver `test-coverage` rule can be judged rather than guessed at.
