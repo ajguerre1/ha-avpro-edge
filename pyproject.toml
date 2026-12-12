@@ -1,9 +1,8 @@
 [tool.ruff]
 line-length = 100
-# Pinned to py313, NOT inferred. Home Assistant 2026.8 runs on Python 3.13, but the dev box
-# here has 3.14. If ruff inferred the target from the local interpreter it would start
-# rewriting to 3.14-only syntax, `ruff format --check` would pass in CI, and Home Assistant
-# would then fail to load the integration at runtime.
+# Pinned to py313 on purpose; don't change it. Home Assistant 2026.3 and later need Python
+# 3.14.2, so CI runs 3.14 (.github/workflows/checks.yml). The target only keeps ruff from
+# rewriting the code into 3.14-only syntax.
 target-version = "py313"
 
 [tool.ruff.lint]

@@ -11,6 +11,7 @@
 /.gitleaks.toml      @ajguerre1
 /.gitleaksignore     @ajguerre1
 /.gitattributes      @ajguerre1
+/.gitignore          @ajguerre1
 # Dependency manifests, and the files that set the Home Assistant and HACS versions
 pyproject.toml       @ajguerre1
 requirements*.txt    @ajguerre1
@@ -27,6 +28,7 @@ conftest.py          @ajguerre1
 /custom_components/ha_avpro_edge/select.py            @ajguerre1
 /custom_components/ha_avpro_edge/switch.py            @ajguerre1
 /custom_components/ha_avpro_edge/button.py            @ajguerre1
+/custom_components/ha_avpro_edge/entity.py            @ajguerre1
 /custom_components/ha_avpro_edge/services.py          @ajguerre1
 /custom_components/ha_avpro_edge/services.yaml        @ajguerre1
 /custom_components/ha_avpro_edge/config_flow.py       @ajguerre1
@@ -35,3 +37,6 @@ conftest.py          @ajguerre1
 /custom_components/ha_avpro_edge/transport_select.py  @ajguerre1
 # The probes connect to a real matrix, and probe_lcd_keylock.py writes to it
 /scripts/                                             @ajguerre1
+# This repo's own guards: no site data in a public repo, and nothing opens port 23 under http
+/tests/test_no_site_data.py                           @ajguerre1
+/tests/test_transport_discipline.py                   @ajguerre1

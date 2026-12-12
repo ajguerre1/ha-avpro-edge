@@ -2,11 +2,10 @@
 #
 # Run the checks CI runs, before the push rather than after it.
 #
-# Install:
-#     cp scripts/hooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push
+# Install it, and .githooks/pre-commit with it, once per clone:
+#     git config core.hooksPath .githooks
 #
-# Git hooks are not version-controlled, which is why this lives in the tree and is copied into
-# place. Bypass with --no-verify only when you mean it.
+# Git doesn't version .git/hooks/, so this lives in the tree and core.hooksPath runs it from here.
 #
 # Why this exists: `ruff check` and `ruff format --check` are two different checks, and treating
 # them as one put a red commit on main twice. The second one is easy to forget because it usually
@@ -37,7 +36,7 @@ fi
 fail() {
     echo ""
     echo "pre-push: $1"
-    echo "pre-push: push aborted. Fix it, or use --no-verify if you genuinely mean to push this."
+    echo "pre-push: push aborted. Fix it, then push again."
     exit 1
 }
 

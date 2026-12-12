@@ -236,7 +236,7 @@ been understood, and an unexplained recovery is a finding, not a relief.
 ## Bug Tracking
 
 Findings that change behaviour go in the planning doc's risk table and, if they outlive the
-feature, in the deployment plan.
+feature, in `docs/deployment/live-verification-checklist.md`.
 
 ---
 

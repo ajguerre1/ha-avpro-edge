@@ -97,7 +97,7 @@ Legend: **[A]** agent action · **[U]** user action (live-device confirmation).
 | F1 | **[A]** Full offline + CI suite green | — | E6 | all |
 | F2 | **[U]** Confirm a live-write window, then verify routing, stream toggle and push latency on the real unit | — | F1 | T-L1..T-L3 |
 | F3 | **[A]** Public-repo audit by enumeration; version bump; release tag | — | F2 | S7 |
-| F4 | **[A]** Tracked in the deployment plan alongside the other live checks | — | F3 | — |
+| F4 | **[A]** Tracked in `docs/deployment/live-verification-checklist.md` alongside the other live checks | — | F3 | — |
 
 ## Work completed ahead of the docs
 
