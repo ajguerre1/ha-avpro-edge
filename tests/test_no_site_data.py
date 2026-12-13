@@ -11,7 +11,8 @@ Two layers:
 * **Named terms.** If ``local/site-terms.txt`` exists, in this checkout or, from a worktree, in
   the main checkout, it is read as a newline-separated denylist and every term is searched for,
   case-insensitively. That file is gitignored, so the denylist itself never enters the repo --
-  which is the whole point, since the terms are the secret. Without it, the check says it is off.
+  which is the whole point, since the terms are the secret. Without it, the guard says it is
+  INACTIVE.
 
 The method matters as much as the check. Auditing by grepping for values already known misses
 whatever was not thought of; this enumerates every committed file instead.
@@ -166,7 +167,7 @@ def test_the_denylist_is_found_in_this_checkout_or_the_main_one(tmp_path: Path) 
     worktree.mkdir()
     absolute = str(main / ".git")
 
-    # Neither checkout has one: nothing is found, so the check says it is off.
+    # Neither checkout has one: nothing is found, so the guard says it is INACTIVE.
     assert _find_denylist(worktree, absolute) is None
     assert _find_denylist(main, ".git") is None
     assert _find_denylist(worktree, None) is None
@@ -196,14 +197,15 @@ def test_no_denylisted_site_term_is_committed() -> None:
     """Reads the gitignored ``local/site-terms.txt``, so the denylist never enters the repo.
 
     Looks in this checkout, then in the main one, so it runs in a worktree too. With no denylist,
-    or an empty one, it skips and says the check is off: a fresh clone and CI have no local/, a
-    failure there would train people to ignore it, and a silent pass would read as a check run.
+    or an empty one, it skips and says the guard is INACTIVE: a fresh clone and CI have no local/,
+    a failure there would train people to ignore it, and a silent pass would read as a check run.
+    `.githooks/pre-push` refuses a push on that skip.
     """
     denylist_path = _find_denylist(ROOT, _git_common_dir(ROOT))
     if denylist_path is None:
         pytest.skip(
-            "named-terms check is off: no local/site-terms.txt in this checkout "
-            "or in the main checkout"
+            "site-data guard is INACTIVE: no local/site-terms.txt in this checkout "
+            "or in the main checkout, so the named-terms check is off"
         )
 
     terms = [
@@ -212,7 +214,10 @@ def test_no_denylisted_site_term_is_committed() -> None:
         if line.strip() and not line.startswith("#")
     ]
     if not terms:
-        pytest.skip("named-terms check is off: local/site-terms.txt lists no terms")
+        pytest.skip(
+            "site-data guard is INACTIVE: local/site-terms.txt lists no terms, "
+            "so the named-terms check is off"
+        )
 
     offenders = []
     for path, text in _contents():

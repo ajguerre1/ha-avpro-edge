@@ -16,8 +16,11 @@ git config core.hooksPath .githooks
 ```
 
 `pre-commit` runs gitleaks on the staged changes, and refuses the commit if gitleaks isn't
-installed. `pre-push` runs `ruff check`, `ruff format --check` and the offline tests from the
-checkout's `.venv`, and skips them when there is none; CI runs them either way.
+installed. `pre-push` runs the two guards, `ruff check`, `ruff format --check` and the offline
+tests from the checkout's `.venv`, or the main checkout's, and refuses the push when there is
+none, or when its Python lacks the test requirements. It also refuses when the site-data
+guard is INACTIVE, because no `local/site-terms.txt` exists here or in the main checkout: CI has
+no denylist, so this is the only place that check runs.
 
 `ruff check` and `ruff format --check` are two separate checks, and the second is easy to forget
 because it usually passes — right up until ruff reformats a Python block inside a Markdown file.
