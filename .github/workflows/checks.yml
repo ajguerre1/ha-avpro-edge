@@ -33,6 +33,14 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install -r requirements-test.txt
+      # Each guard first, in a process of its own, with the repo root off sys.path and pytest held
+      # to pyproject.toml. CI has no denylist, so the named-terms check skips.
+      - run: >-
+          python -P -m pytest -c pyproject.toml --import-mode=importlib -p no:cacheprovider
+          tests/test_no_site_data.py -v
+      - run: >-
+          python -P -m pytest -c pyproject.toml --import-mode=importlib -p no:cacheprovider
+          tests/test_transport_discipline.py -v
       - run: >-
           pytest tests/ -v --cov=custom_components/ha_avpro_edge
           --cov-report=term-missing --cov-fail-under=95

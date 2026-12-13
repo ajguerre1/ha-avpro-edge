@@ -13,12 +13,14 @@ This project follows agentic SDLC v3.0 (`ajguerre1/agentic-sdlc`, `AGENTIC_SDLC.
 
 ```text
 pip install ruff pytest pytest-asyncio pytest-cov aiohttp
+python -P -m pytest -c pyproject.toml --import-mode=importlib -p no:cacheprovider tests/test_no_site_data.py
+python -P -m pytest -c pyproject.toml --import-mode=importlib -p no:cacheprovider tests/test_transport_discipline.py
 ruff check .
 ruff format --check .
 pytest tests/ --ignore=tests/ha
 ```
 
-`tests/ha/` imports Home Assistant, which can't be imported on Windows, so it runs in CI only (`pip install -r requirements-test.txt`, then `pytest tests/ --cov=custom_components/ha_avpro_edge --cov-fail-under=95`). Coverage under 95%, the quality scale's Silver bar, fails CI. CI also checks that `strings.json` and `translations/en.json` are identical, and runs hassfest and HACS validation. `ruff check` and `ruff format --check` are separate checks; run both.
+The two guards run first, each in a process of its own, so no other file in the repo runs alongside them, and every file those processes load is in CODEOWNERS (guide §3). `-P` and `--import-mode=importlib` keep the repo root off `sys.path`, so a new file there can't load into a guard's process, and `-c pyproject.toml` keeps a new `pytest.ini`, `tox.ini` or `setup.cfg` from changing their options. CI and `.githooks/pre-push` run them the same way before the full suite. `tests/ha/` imports Home Assistant, which can't be imported on Windows, so it runs in CI only (`pip install -r requirements-test.txt`, then `pytest tests/ --cov=custom_components/ha_avpro_edge --cov-fail-under=95`). Coverage under 95%, the quality scale's Silver bar, fails CI. CI also checks that `strings.json` and `translations/en.json` are identical, and runs hassfest and HACS validation. `ruff check` and `ruff format --check` are separate checks; run both.
 
 ## Lanes
 
@@ -31,7 +33,7 @@ This project's critical paths:
 - `coordinator.py`, `media_player.py`, `select.py`, `switch.py` and `button.py`: they route outputs, switch streams and settings, and reset an input's hot plug. `entity.py`: it keeps the key each writing entity passes, through the coordinator, to `transport.async_command`. `services.py` and `services.yaml`: `route_all`, and `send_command`'s raw commands and the endpoints it may reach.
 - `config_flow.py`, `const.py` and `__init__.py`: the `allow_writes` option, its default, and where it reaches the client and the transport. `transport_select.py`: which wire the integration takes, and its telnet probe.
 - `scripts/`: every probe opens telnet to a real matrix, and `probe_lcd_keylock.py` writes to it.
-- The guards: `.gitignore` and `tests/test_no_site_data.py` keep site data out of this public repo, and `tests/test_transport_discipline.py` keeps anything from opening port 23 under the `http` setting.
+- The guards: `.gitignore` and `tests/test_no_site_data.py` keep site data out of this public repo, and `tests/test_transport_discipline.py` keeps anything from opening port 23 under the `http` setting. Its behavioural half (T-X1 to T-X3) is `tests/ha/test_transport_selection.py`, which it checks for. `tests/__init__.py` loads in each guard's process, with `tests/conftest.py` and `avpro/`.
 - `manifest.json` and `hacs.json`: they set the integration's dependencies, its version, and the Home Assistant version it needs.
 
 ## Workflow (guide §4)
