@@ -40,6 +40,15 @@ fail() {
     exit 1
 }
 
+# The guards first, each in a process of its own, so no other file in the repo runs alongside them.
+# -P and --import-mode=importlib keep the repo root off sys.path, and -c holds pytest to
+# pyproject.toml, so a file a PR adds can't load into them or change their options.
+GUARD="-P -m pytest -c pyproject.toml --import-mode=importlib -p no:cacheprovider -q --no-header"
+echo "pre-push: site-data guard"
+"$PY" $GUARD tests/test_no_site_data.py >/dev/null || fail "site-data guard failed"
+echo "pre-push: transport guard"
+"$PY" $GUARD tests/test_transport_discipline.py >/dev/null || fail "transport guard failed"
+
 echo "pre-push: ruff check"
 "$RUFF" check . || fail "lint failed"
 
