@@ -1,62 +1,115 @@
 #!/bin/sh
 #
-# Run the checks CI runs, before the push rather than after it.
+# pre-push: the repo's two guards, then the checks CI runs, before the push rather than after it.
 #
-# Install it, and .githooks/pre-commit with it, once per clone:
+# Install it, and .githooks/pre-commit with it, once per clone (worktrees share it):
 #     git config core.hooksPath .githooks
 #
-# Git doesn't version .git/hooks/, so this lives in the tree and core.hooksPath runs it from here.
+# It refuses the push, and never skips, when:
+# - the guards can't run: no .venv in this checkout or in the main checkout, or none there whose
+#   Python has the test requirements (pytest, pytest-asyncio, aiohttp) and ruff;
+# - the site-data guard is INACTIVE: no local/site-terms.txt in this checkout or in the main
+#   checkout (or one that lists no terms), so nothing checked this push for site data. The
+#   denylist lives outside the repository on purpose, so CI can't run that check: this hook is
+#   the only place it runs, which means it has to block.
 #
-# Why this exists: `ruff check` and `ruff format --check` are two different checks, and treating
-# them as one put a red commit on main twice. The second one is easy to forget because it usually
-# passes -- until ruff reformats a Python block inside a Markdown file, which is exactly what
-# happened.
+# Why the lint steps are here too: `ruff check` and `ruff format --check` are two different checks,
+# and treating them as one put a red commit on main twice. The second one is easy to forget
+# because it usually passes -- until ruff reformats a Python block inside a Markdown file.
 #
 # What it deliberately cannot do: run tests/ha/. Home Assistant cannot be imported on Windows
-# (homeassistant.runner needs POSIX fcntl), so that suite is CI-only and no local hook can cover
-# it. This closes the lint and offline-test gap, not the whole gap.
+# (homeassistant.runner needs POSIX fcntl), so that suite is CI-only.
 
-set -e
+ROOT=$(git rev-parse --show-toplevel) || exit 1
+cd "$ROOT" || exit 1
+COMMON=$(git rev-parse --git-common-dir) || exit 1
+# A worktree has no .venv or local/ of its own: both live in the main checkout, next to its .git.
+MAIN=$(cd "$COMMON/.." && pwd) || exit 1
 
-ROOT="$(git rev-parse --show-toplevel)"
-cd "$ROOT"
+REQUIREMENTS="ruff pytest pytest-asyncio pytest-cov aiohttp"
 
-if [ -x .venv/Scripts/ruff.exe ]; then
-    RUFF=.venv/Scripts/ruff.exe
-    PY=.venv/Scripts/python.exe
-elif [ -x .venv/bin/ruff ]; then
-    RUFF=.venv/bin/ruff
-    PY=.venv/bin/python
-else
-    echo "pre-push: no .venv found -- skipping local checks, CI remains the gate."
-    echo "pre-push: create one with 'python -m venv .venv && .venv/bin/pip install -r requirements-test.txt'"
-    exit 0
-fi
-
-fail() {
-    echo ""
-    echo "pre-push: $1"
-    echo "pre-push: push aborted. Fix it, then push again."
+refuse() {
+    echo "" >&2
+    echo "pre-push: push refused. $1" >&2
+    shift
+    for line in "$@"; do
+        echo "pre-push: $line" >&2
+    done
     exit 1
 }
 
+PY=
+RUFF=
+FOUND=
+for venv in "$ROOT/.venv" "$MAIN/.venv"; do
+    for py in "$venv/Scripts/python.exe" "$venv/bin/python"; do
+        [ -x "$py" ] || continue
+        FOUND="$FOUND $venv"
+        dir=$(dirname "$py")
+        ruff=
+        for candidate in "$dir/ruff.exe" "$dir/ruff"; do
+            [ -x "$candidate" ] && ruff=$candidate && break
+        done
+        if [ -n "$ruff" ] && "$py" -P -c "import pytest, pytest_asyncio, aiohttp" >/dev/null 2>&1; then
+            PY=$py
+            RUFF=$ruff
+            break 2
+        fi
+    done
+done
+
+if [ -z "$PY" ]; then
+    if [ -z "$FOUND" ]; then
+        refuse "No .venv in this checkout or in the main checkout, so the guards can't run." \
+            "Create one in the main checkout ($MAIN) with 'python -m venv .venv'," \
+            "then install $REQUIREMENTS into it, and push again."
+    fi
+    refuse "No .venv here has the test requirements, so the guards can't run." \
+        "Looked in:$FOUND" \
+        "Install $REQUIREMENTS into one of them, then push again."
+fi
+echo "pre-push: using $PY"
+
 # The guards first, each in a process of its own, so no other file in the repo runs alongside them.
 # -P and --import-mode=importlib keep the repo root off sys.path, and -c holds pytest to
-# pyproject.toml, so a file a PR adds can't load into them or change their options.
-GUARD="-P -m pytest -c pyproject.toml --import-mode=importlib -p no:cacheprovider -q --no-header"
-echo "pre-push: site-data guard"
-"$PY" $GUARD tests/test_no_site_data.py >/dev/null || fail "site-data guard failed"
-echo "pre-push: transport guard"
-"$PY" $GUARD tests/test_transport_discipline.py >/dev/null || fail "transport guard failed"
+# pyproject.toml, so a file a PR adds can't load into them or change their options. -rfEs names
+# each failure by its first line only, which never quotes what was found, and prints each skip's
+# reason, which is where the site-data guard says it is INACTIVE. stdin is git's list of refs,
+# which no test should read.
+GUARD="-P -m pytest -c pyproject.toml --import-mode=importlib -p no:cacheprovider"
+guard() {
+    "$PY" $GUARD -q -rfEs --tb=no --no-header "$1" </dev/null 2>&1
+}
+
+echo "pre-push: site-data guard (tests/test_no_site_data.py)"
+out=$(guard tests/test_no_site_data.py) || {
+    echo "$out"
+    refuse "The site-data guard failed: a tracked file holds site data, or the check itself failed." \
+        "To see which file: $PY $GUARD tests/test_no_site_data.py" \
+        "Take the site data out, then push again."
+}
+case "$out" in
+    *"guard is INACTIVE"*)
+        echo "$out"
+        refuse "The site-data guard is INACTIVE, so nothing checked this push for site data." \
+            "Put the denylist in $MAIN/local/site-terms.txt, one term per line, then push again."
+        ;;
+esac
+
+echo "pre-push: transport guard (tests/test_transport_discipline.py)"
+out=$(guard tests/test_transport_discipline.py) || {
+    echo "$out"
+    refuse "The transport guard failed."
+}
 
 echo "pre-push: ruff check"
-"$RUFF" check . || fail "lint failed"
+"$RUFF" check . || refuse "Lint failed. Fix it, then push again."
 
 # The one that has bitten twice. Separate from `check`, and not implied by it.
 echo "pre-push: ruff format --check"
-"$RUFF" format --check . >/dev/null || fail "formatting differs -- run 'ruff format .'"
+"$RUFF" format --check . >/dev/null || refuse "Formatting differs: run 'ruff format .', then push again."
 
 echo "pre-push: pytest (offline suite)"
-"$PY" -m pytest tests/ -q --no-header >/dev/null || fail "offline tests failed"
+"$PY" -m pytest tests/ -q --no-header </dev/null >/dev/null || refuse "The offline tests failed."
 
 echo "pre-push: ok"
