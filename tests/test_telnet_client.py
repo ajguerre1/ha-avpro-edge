@@ -585,3 +585,110 @@ async def test_the_backoff_ladder_is_actually_driven_now() -> None:
             )
         finally:
             await transport.async_disconnect()
+
+
+# ---------------------------------------------------------------------------------------------
+# Disconnecting when the caller is itself cancelled
+# ---------------------------------------------------------------------------------------------
+#
+# `async_disconnect` cancels the read loop and waits for it. It used to wait inside
+# `contextlib.suppress(asyncio.CancelledError)`, which meant to swallow the loop's own
+# CancelledError but also swallowed the caller's, if the caller was cancelled during the wait
+# (Home Assistant cancelling an unload that took too long, say). The caller then carried on as if
+# nothing had happened. The loop here stands in for one that takes a moment to wind down once
+# cancelled, so the caller can be cancelled while it waits.
+
+#: How long the stand-in loop takes to wind down. Only a plain disconnect waits it out: cancelling
+#: the caller reaches the loop too, and cuts its wind-down short.
+WIND_DOWN = 0.2
+
+#: The two ways a cancelled loop can end: re-raising its CancelledError, or absorbing every
+#: cancellation and returning normally. In the second, asyncio hands the caller's cancellation
+#: to the loop, the loop absorbs it, and the caller's wait returns without raising. Only the
+#: caller's `cancelling()` count still records it.
+LOOP_ENDINGS = pytest.mark.parametrize(
+    "absorbs", [False, True], ids=["loop-ends-cancelled", "loop-absorbs-cancellation"]
+)
+
+
+class _SlowToStop:
+    """Runs a background loop, and winds down for a moment once the loop is cancelled."""
+
+    def __init__(self, run, *, absorbs: bool) -> None:
+        self._run = run
+        self._absorbs = absorbs
+        self.running = asyncio.Event()
+        self.stopping = asyncio.Event()
+
+    async def __call__(self) -> None:
+        self.running.set()
+        try:
+            await self._run()
+        except asyncio.CancelledError:
+            self.stopping.set()
+            try:
+                await asyncio.sleep(WIND_DOWN)
+            except asyncio.CancelledError:
+                if not self._absorbs:
+                    raise
+            if not self._absorbs:
+                raise
+
+
+async def _connected_slow_to_stop(fake: FakeMatrix, monkeypatch, *, absorbs: bool):
+    """A connected transport whose read loop takes a moment to finish once cancelled.
+
+    The real loop still runs inside the stand-in, so the census at connect is read the usual way.
+    """
+    transport = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
+    read_loop = _SlowToStop(transport._read_loop, absorbs=absorbs)
+    monkeypatch.setattr(transport, "_read_loop", read_loop)
+    await transport.async_connect()
+    await read_loop.running.wait()
+    return transport, read_loop
+
+
+def _assert_disconnected(transport: TelnetTransport, read_loop, writer) -> None:
+    """Everything a disconnect has to do: stop the read loop, close the socket, drop both."""
+    assert read_loop.done(), "the read loop is still running"
+    assert transport._reader_task is None, "the transport still holds the read loop"
+    assert writer.is_closing(), "the socket was never closed"
+    assert transport._writer is None and transport._reader is None, "the socket is still held"
+    assert not transport.connected
+
+
+@LOOP_ENDINGS
+async def test_a_caller_cancelled_during_disconnect_stays_cancelled(
+    monkeypatch, absorbs: bool
+) -> None:
+    """The caller's cancellation reaches it, and the socket is still closed and released."""
+    async with FakeMatrix() as fake:
+        transport, stand_in = await _connected_slow_to_stop(fake, monkeypatch, absorbs=absorbs)
+        read_loop, writer = transport._reader_task, transport._writer
+
+        caller = asyncio.create_task(transport.async_disconnect())
+        await stand_in.stopping.wait()  # the read loop has been cancelled and is winding down
+        caller.cancel()
+        await asyncio.wait([caller])
+
+        assert caller.cancelled(), (
+            "async_disconnect swallowed its caller's cancellation and returned normally"
+        )
+        _assert_disconnected(transport, read_loop, writer)
+
+
+@LOOP_ENDINGS
+async def test_a_plain_disconnect_waits_for_the_read_loop_and_returns(
+    monkeypatch, absorbs: bool
+) -> None:
+    """With no cancelled caller, the loop's own CancelledError is swallowed and nothing raises."""
+    async with FakeMatrix() as fake:
+        transport, stand_in = await _connected_slow_to_stop(fake, monkeypatch, absorbs=absorbs)
+        read_loop, writer = transport._reader_task, transport._writer
+
+        await transport.async_disconnect()
+
+        assert stand_in.stopping.is_set(), "the read loop was never cancelled"
+        current = asyncio.current_task()
+        assert current is not None and current.cancelling() == 0
+        _assert_disconnected(transport, read_loop, writer)

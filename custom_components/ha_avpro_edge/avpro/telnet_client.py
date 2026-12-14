@@ -44,7 +44,7 @@ from .models import (
 )
 from .report import DeviceReport
 from .state import split_key
-from .transport import TransportCapabilities, TransportError
+from .transport import TransportCapabilities, TransportError, async_stop_task
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -207,18 +207,25 @@ class TelnetTransport:
         self._failures = 0
 
     async def async_disconnect(self) -> None:
-        """Close the connection and hand the socket back."""
-        if self._reader_task is not None:
-            self._reader_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._reader_task
-            self._reader_task = None
+        """Close the connection and hand the socket back.
 
-        if self._writer is not None:
-            self._writer.close()
-            with contextlib.suppress(Exception):
-                await self._writer.wait_closed()
-        self._reader, self._writer = None, None
+        The socket is closed even when the caller is cancelled while the read loop winds down,
+        and the cancellation still reaches the caller afterwards (see ``async_stop_task``).
+        """
+        try:
+            if self._reader_task is not None:
+                await async_stop_task(self._reader_task)
+        finally:
+            self._reader_task = None
+            # Dropped before the wait, so a cancellation landing in it can't leave them set.
+            writer, self._reader, self._writer = self._writer, None, None
+            if writer is not None:
+                writer.close()
+                # The socket is closed by now. An error from waiting on it, such as a reset from a
+                # device that already went away, describes the old session, not a failure to let
+                # go of it. Exception, not BaseException: a cancellation here still propagates.
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
 
     def subscribe(self, on_report: Callable[[DeviceReport], None]) -> Callable[[], None]:
         """Register for unsolicited reports."""
