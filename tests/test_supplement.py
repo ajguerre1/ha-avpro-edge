@@ -14,6 +14,7 @@ of which the 6 the grammar drops are all network configuration.
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 from pathlib import Path
 
@@ -238,6 +239,83 @@ async def test_disconnect_stops_the_poll_and_releases_the_socket(session) -> Non
         fake.requests.clear()
         await asyncio.sleep(0.4)
         assert fake.requests == [], "the signal poll outlived the connection"
+
+
+async def test_the_poll_is_quiet_when_home_assistant_closes_the_session(caplog) -> None:
+    """Shutdown is not an error, and the poll must not log one.
+
+    Home Assistant does not unload config entries when it stops. It detaches its shared HTTP
+    session at ``EVENT_HOMEASSISTANT_CLOSE``, the last stage of shutdown, and the signal poll,
+    a task of this class's own that nothing has cancelled yet, is still ticking when that
+    happens. aiohttp answers a closed session with ``RuntimeError``, not a ``ClientError``,
+    so it went past the client's mapping and ``_read_signal``'s handler and reached the poll's
+    catch-all: ``signal poll raised; continuing`` at ERROR, once per tick until the process
+    ended. That was seen twice, 5 s apart, during a restart.
+
+    ``detach()`` is the call Home Assistant makes, so the test makes it too.
+    """
+    caplog.set_level(logging.DEBUG, logger="avpro")
+    session = aiohttp.ClientSession()
+    connector = session.connector
+    assert connector is not None
+    try:
+        async with FakeMatrix() as fake:
+            transport, _ = await _supplemented(session, fake, interval=0.1)
+            try:
+                session.detach()
+                caplog.clear()
+                await asyncio.sleep(0.5)
+
+                errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+                assert errors == [], f"shutdown logged an error: {errors[0].getMessage()}"
+                # And the poll did tick against the closed session: the failure is recorded,
+                # at the level the supplement uses for any HTTP read that fails.
+                assert any(
+                    r.levelno == logging.DEBUG and "HTTP session closed" in r.getMessage()
+                    for r in caplog.records
+                ), "the poll never ran after the session closed"
+            finally:
+                await transport.async_disconnect()
+    finally:
+        await connector.close()
+
+
+async def test_a_surprise_in_the_poll_is_still_an_error_naming_its_type(
+    session, caplog, monkeypatch
+) -> None:
+    """The quiet shutdown must not cost the loud failure while running.
+
+    Anything other than a failed HTTP read escaping the poll is a defect in this integration,
+    since ``_read_signal`` is written never to raise. That stays an ERROR with its traceback,
+    and the message names the exception's type, so the line says what happened even where
+    the traceback is not shown. The loop also survives it, as before.
+    """
+    caplog.set_level(logging.DEBUG, logger="avpro")
+    async with FakeMatrix() as fake:
+        client = AvProClient(session, fake.host)
+        telnet = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
+        transport = SupplementedTransport(telnet, client, interval=0.1)
+        await transport.async_connect()
+
+        async def _unforeseen(endpoint):
+            raise ValueError("an unforeseen body")
+
+        monkeypatch.setattr(client, "async_read", _unforeseen)
+        try:
+            for _ in range(30):
+                await asyncio.sleep(0.1)
+                if len([r for r in caplog.records if r.levelno >= logging.ERROR]) >= 2:
+                    break
+
+            errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+            assert len(errors) >= 2, "the poll did not survive the failure, or never logged it"
+            assert errors[0].levelno == logging.ERROR
+            assert errors[0].exc_info is not None, "the traceback was dropped"
+            message = errors[0].getMessage()
+            assert "signal poll raised" in message
+            assert "ValueError" in message, f"the type is not in the message: {message}"
+        finally:
+            await transport.async_disconnect()
 
 
 async def test_it_presents_itself_as_the_primary(session) -> None:
