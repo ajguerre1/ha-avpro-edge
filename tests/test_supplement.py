@@ -241,6 +241,121 @@ async def test_disconnect_stops_the_poll_and_releases_the_socket(session) -> Non
         assert fake.requests == [], "the signal poll outlived the connection"
 
 
+# ---------------------------------------------------------------------------------------------
+# Disconnecting when the caller is itself cancelled
+# ---------------------------------------------------------------------------------------------
+#
+# `async_disconnect` cancels the poll and waits for it. It used to wait inside
+# `contextlib.suppress(asyncio.CancelledError)`, which meant to swallow the poll's own
+# CancelledError but also swallowed the caller's, if the caller was cancelled during the wait
+# (Home Assistant cancelling an unload that took too long, say). The caller then carried on as if
+# nothing had happened. The poll here stands in for one that takes a moment to wind down once
+# cancelled, so the caller can be cancelled while it waits.
+
+#: How long the stand-in poll takes to wind down. Only a plain disconnect waits it out: cancelling
+#: the caller reaches the poll too, and cuts its wind-down short.
+WIND_DOWN = 0.2
+
+#: The two ways a cancelled poll can end: re-raising its CancelledError, or absorbing every
+#: cancellation and returning normally. In the second, asyncio hands the caller's cancellation
+#: to the poll, the poll absorbs it, and the caller's wait returns without raising. Only the
+#: caller's `cancelling()` count still records it.
+POLL_ENDINGS = pytest.mark.parametrize(
+    "absorbs", [False, True], ids=["poll-ends-cancelled", "poll-absorbs-cancellation"]
+)
+
+
+class _SlowToStop:
+    """Runs a background loop, and winds down for a moment once the loop is cancelled."""
+
+    def __init__(self, run, *, absorbs: bool) -> None:
+        self._run = run
+        self._absorbs = absorbs
+        self.running = asyncio.Event()
+        self.stopping = asyncio.Event()
+
+    async def __call__(self) -> None:
+        self.running.set()
+        try:
+            await self._run()
+        except asyncio.CancelledError:
+            self.stopping.set()
+            try:
+                await asyncio.sleep(WIND_DOWN)
+            except asyncio.CancelledError:
+                if not self._absorbs:
+                    raise
+            if not self._absorbs:
+                raise
+
+
+async def _supplemented_slow_to_stop(session, fake: FakeMatrix, monkeypatch, *, absorbs: bool):
+    """A connected supplement whose signal poll takes a moment to finish once cancelled.
+
+    Returns once the poll is running: a task cancelled before its first step never runs at all.
+    """
+    telnet = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
+    transport = SupplementedTransport(telnet, AvProClient(session, fake.host), interval=3600)
+    poll = _SlowToStop(transport._poll_signal, absorbs=absorbs)
+    monkeypatch.setattr(transport, "_poll_signal", poll)
+    await transport.async_connect()
+    await poll.running.wait()
+    return transport, telnet, poll
+
+
+def _assert_disconnected(transport: SupplementedTransport, telnet: TelnetTransport, poll, writer):
+    """Everything a disconnect has to do: stop the poll, unsubscribe, close the socket."""
+    assert poll.done(), "the signal poll is still running"
+    assert transport._task is None, "the supplement still holds the poll task"
+    assert transport._unsubscribe_primary is None, "the supplement is still subscribed"
+    assert telnet._subscribers == [], "the primary still calls the supplement back"
+    assert not telnet.connected
+    assert writer.is_closing(), "the telnet socket was never closed"
+    assert telnet._writer is None and telnet._reader is None, "the primary holds the socket"
+    assert telnet._reader_task is None, "the primary still holds its read loop"
+
+
+@POLL_ENDINGS
+async def test_a_caller_cancelled_during_disconnect_stays_cancelled(
+    session, monkeypatch, absorbs: bool
+) -> None:
+    """The caller's cancellation reaches it, and the disconnect still finishes its cleanup."""
+    async with FakeMatrix() as fake:
+        transport, telnet, stand_in = await _supplemented_slow_to_stop(
+            session, fake, monkeypatch, absorbs=absorbs
+        )
+        poll, writer = transport._task, telnet._writer
+
+        caller = asyncio.create_task(transport.async_disconnect())
+        await stand_in.stopping.wait()  # the poll has been cancelled and is winding down
+        caller.cancel()
+        await asyncio.wait([caller])
+
+        assert caller.cancelled(), (
+            "async_disconnect swallowed its caller's cancellation and returned normally"
+        )
+        _assert_disconnected(transport, telnet, poll, writer)
+
+
+@POLL_ENDINGS
+async def test_a_plain_disconnect_waits_for_the_poll_and_returns(
+    session, monkeypatch, absorbs: bool
+) -> None:
+    """With no cancelled caller, the poll's own CancelledError is swallowed and nothing raises."""
+    async with FakeMatrix() as fake:
+        transport, telnet, stand_in = await _supplemented_slow_to_stop(
+            session, fake, monkeypatch, absorbs=absorbs
+        )
+        poll, writer = transport._task, telnet._writer
+
+        await transport.async_disconnect()
+
+        assert stand_in.stopping.is_set(), "the poll was never cancelled"
+        current = asyncio.current_task()
+        assert current is not None and current.cancelling() == 0
+        _assert_disconnected(transport, telnet, poll, writer)
+
+
 async def test_the_poll_is_quiet_when_home_assistant_closes_the_session(caplog) -> None:
     """Shutdown is not an error, and the poll must not log one.
 
