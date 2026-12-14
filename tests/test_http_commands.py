@@ -23,7 +23,7 @@ from avpro.protocol import CommandEndpoint
 
 
 @pytest.fixture
-def transport() -> HttpTransport:
+def http() -> HttpTransport:
     """A transport with no client behind it.
 
     `_command_for` never touches one -- it turns a key and a value into an endpoint and a string.
@@ -52,12 +52,12 @@ CASES = [
 
 @pytest.mark.parametrize(("key", "value", "endpoint", "button"), CASES)
 def test_each_kind_maps_to_its_endpoint_and_code(
-    transport: HttpTransport, key: str, value: object, endpoint: CommandEndpoint, button: str
+    http: HttpTransport, key: str, value: object, endpoint: CommandEndpoint, button: str
 ) -> None:
-    assert transport._command_for(key, value) == (endpoint, button)
+    assert http._command_for(key, value) == (endpoint, button)
 
 
-def test_the_case_table_covers_every_branch_of_the_mapping(transport: HttpTransport) -> None:
+def test_the_case_table_covers_every_branch_of_the_mapping(http: HttpTransport) -> None:
     """Guards the table above: adding a branch without a row here would go unnoticed.
 
     Read off the implementation's own match statement rather than restated, so a new `case` that
@@ -72,32 +72,32 @@ def test_the_case_table_covers_every_branch_of_the_mapping(transport: HttpTransp
     assert branches <= covered, f"unmapped branches: {sorted(branches - covered)}"
 
 
-def test_edid_is_selected_by_option_key(transport: HttpTransport) -> None:
+def test_edid_is_selected_by_option_key(http: HttpTransport) -> None:
     """EDID is the one kind whose value is an option key rather than an enum member.
 
     The index lands on the **input**, not the output, which is the opposite of every other row in
     the table: an EDID describes what a source is told the display can accept.
     """
-    assert transport._command_for("edid_3", "user_1") == (CommandEndpoint.EDID, "EDIDU1IN3")
+    assert http._command_for("edid_3", "user_1") == (CommandEndpoint.EDID, "EDIDU1IN3")
 
 
-def test_bind_mode_is_the_one_setting_with_no_port(transport: HttpTransport) -> None:
+def test_bind_mode_is_the_one_setting_with_no_port(http: HttpTransport) -> None:
     """Device-wide, so it is answered before the index check rather than by it."""
-    assert transport._command_for("bind_mode", BindMode.MATRIX) == (
+    assert http._command_for("bind_mode", BindMode.MATRIX) == (
         CommandEndpoint.AUDIO,
         "AMB2",
     )
 
 
-def test_a_key_needing_an_index_and_lacking_one_is_refused(transport: HttpTransport) -> None:
+def test_a_key_needing_an_index_and_lacking_one_is_refused(http: HttpTransport) -> None:
     """Not defaulted to port 1. Guessing which output to change is the worst available answer."""
     with pytest.raises(UnsupportedCommand, match="no HTTP command is defined"):
-        transport._command_for("video_route", 1)
+        http._command_for("video_route", 1)
 
 
 @pytest.mark.parametrize("kind", ["stream", "input_power", "key_lock", "lcd_timeout"])
 def test_the_telnet_only_kinds_are_refused_rather_than_approximated(
-    transport: HttpTransport, kind: str
+    http: HttpTransport, kind: str
 ) -> None:
     """The CGI interface has no endpoint for any of these.
 
@@ -105,25 +105,25 @@ def test_the_telnet_only_kinds_are_refused_rather_than_approximated(
     silently accepted them would report success for a command that never reached the matrix.
     """
     with pytest.raises(UnsupportedCommand, match="cannot set"):
-        transport._command_for(f"{kind}_1", True)
+        http._command_for(f"{kind}_1", True)
 
 
-def test_an_unknown_kind_is_refused_too(transport: HttpTransport) -> None:
+def test_an_unknown_kind_is_refused_too(http: HttpTransport) -> None:
     with pytest.raises(UnsupportedCommand):
-        transport._command_for("something_invented_1", 1)
+        http._command_for("something_invented_1", 1)
 
 
-def test_http_holds_nothing_so_it_is_always_connected(transport: HttpTransport) -> None:
+def test_http_holds_nothing_so_it_is_always_connected(http: HttpTransport) -> None:
     """`connected` exists on this transport at all because it once did not.
 
     Its absence raised `AttributeError` on the HTTP fallback path -- the path that only runs when
     something has already gone wrong -- and survived seven commits because the run that revealed
     it was read as one failure with one cause.
     """
-    assert transport.connected is True
+    assert http.connected is True
 
 
-def test_the_port_count_is_told_to_it_rather_than_assumed(transport: HttpTransport) -> None:
+def test_the_port_count_is_told_to_it_rather_than_assumed(http: HttpTransport) -> None:
     """An MX88 has eight, and nothing here may hardcode four."""
-    transport.set_port_count(8)
-    assert transport._command_for("video_route_8", 8) == (CommandEndpoint.VIDEO, "O8I8")
+    http.set_port_count(8)
+    assert http._command_for("video_route_8", 8) == (CommandEndpoint.VIDEO, "O8I8")

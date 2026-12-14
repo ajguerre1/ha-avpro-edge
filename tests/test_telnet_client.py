@@ -25,9 +25,9 @@ pytestmark = pytest.mark.enable_socket
 
 
 async def _connected(fake: FakeMatrix, **kwargs) -> TelnetTransport:
-    transport = TelnetTransport(f"127.0.0.1:{fake.telnet_port}", **kwargs)
-    await transport.async_connect()
-    return transport
+    telnet = TelnetTransport(f"127.0.0.1:{fake.telnet_port}", **kwargs)
+    await telnet.async_connect()
+    return telnet
 
 
 # ---------------------------------------------------------------------------------------------
@@ -37,11 +37,11 @@ async def _connected(fake: FakeMatrix, **kwargs) -> TelnetTransport:
 
 async def test_get_sta_returns_a_complete_census() -> None:
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            report = await transport.async_read_all()
+            report = await telnet.async_read_all()
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
     assert report.complete
     assert report.get("video_route_1") == 1
@@ -57,21 +57,21 @@ async def test_get_sta_returns_a_complete_census() -> None:
 async def test_the_census_arrives_as_one_report_not_forty_five() -> None:
     """Lines are gathered until the stream quiets, so a multi-line dump is a single update."""
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            report = await transport.async_read_all()
+            report = await telnet.async_read_all()
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
     assert len(report.values) > 40
 
 
 async def test_the_edid_index_decodes_to_the_same_option_key_as_http() -> None:
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            report = await transport.async_read_all()
+            report = await telnet.async_read_all()
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
     assert report.get("edid_1") == "user_1"  # telnet 30 == HTTP EDIDU1
 
 
@@ -82,15 +82,15 @@ async def test_the_edid_index_decodes_to_the_same_option_key_as_http() -> None:
 
 async def test_a_change_is_pushed_and_names_only_what_moved() -> None:
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         received: list[DeviceReport] = []
-        transport.subscribe(received.append)
+        telnet.subscribe(received.append)
         try:
-            await transport.async_read_all()
-            await transport.async_command("video_route_1", 3)
+            await telnet.async_read_all()
+            await telnet.async_command("video_route_1", 3)
             await asyncio.sleep(0.3)
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
     pushes = [r for r in received if "video_route_1" in r]
     assert pushes, "no push arrived for the change"
@@ -101,15 +101,15 @@ async def test_a_change_is_pushed_and_names_only_what_moved() -> None:
 
 async def test_unsubscribing_stops_the_callbacks() -> None:
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         received: list[DeviceReport] = []
-        unsubscribe = transport.subscribe(received.append)
+        unsubscribe = telnet.subscribe(received.append)
         unsubscribe()
         try:
-            await transport.async_command("video_route_1", 2)
+            await telnet.async_command("video_route_1", 2)
             await asyncio.sleep(0.3)
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
     assert received == []
 
 
@@ -124,14 +124,14 @@ async def test_a_taken_socket_is_reported_as_busy_not_as_a_failure() -> None:
     The distinction matters: busy means fall back to HTTP, failure means the device is not there.
     """
     async with FakeMatrix(faults={"telnet-busy"}) as fake:
-        transport = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
+        telnet = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
         # Shorten the wait; the behaviour under test is which exception, not how long.
         import avpro.telnet_client as tc
 
         original, tc.CONNECT_TIMEOUT = tc.CONNECT_TIMEOUT, 0.5
         try:
             with pytest.raises(TelnetBusy):
-                await transport.async_connect()
+                await telnet.async_connect()
         finally:
             tc.CONNECT_TIMEOUT = original
 
@@ -139,9 +139,9 @@ async def test_a_taken_socket_is_reported_as_busy_not_as_a_failure() -> None:
 async def test_nothing_listening_is_a_plain_error_not_busy() -> None:
     async with FakeMatrix(faults={"telnet-refused"}) as fake:
         assert fake.telnet_port is None
-        transport = TelnetTransport("127.0.0.1:1")
+        telnet = TelnetTransport("127.0.0.1:1")
         with pytest.raises(TelnetError) as caught:
-            await transport.async_connect()
+            await telnet.async_connect()
         assert not isinstance(caught.value, TelnetBusy)
 
 
@@ -158,24 +158,24 @@ async def test_a_dropped_idle_connection_is_noticed_and_recovered() -> None:
     other end of.
     """
     async with FakeMatrix(faults={"telnet-drops-idle"}) as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
             await asyncio.sleep(2.5)  # past the fake's idle cutoff
-            assert not transport.connected, "sat on a dead socket believing it was connected"
+            assert not telnet.connected, "sat on a dead socket believing it was connected"
 
-            report = await transport.async_read_all()
+            report = await telnet.async_read_all()
             assert report.values, "noticed the drop and then gave up rather than reconnecting"
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
 
 async def test_a_garbled_line_does_not_corrupt_its_neighbours() -> None:
     async with FakeMatrix(faults={"telnet-garbled"}) as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            report = await transport.async_read_all()
+            report = await telnet.async_read_all()
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
     assert report.get("video_route_1") == 1
     assert report.get("stream_1") is True
 
@@ -183,19 +183,19 @@ async def test_a_garbled_line_does_not_corrupt_its_neighbours() -> None:
 async def test_a_missed_push_is_caught_by_the_periodic_read() -> None:
     """The safety net, and the reason push is an optimisation rather than the whole design."""
     async with FakeMatrix(faults={"telnet-no-push"}) as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         received: list[DeviceReport] = []
-        transport.subscribe(received.append)
+        telnet.subscribe(received.append)
         try:
-            await transport.async_read_all()
-            await transport.async_command("video_route_1", 4)
+            await telnet.async_read_all()
+            await telnet.async_command("video_route_1", 4)
             await asyncio.sleep(0.3)
             assert not [r for r in received if "video_route_1" in r], "fault did not suppress"
 
             # The safety net sees it anyway.
-            catch_up = await transport.async_refresh()
+            catch_up = await telnet.async_refresh()
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
     assert catch_up.get("video_route_1") == 4
 
 
@@ -206,26 +206,26 @@ async def test_a_missed_push_is_caught_by_the_periodic_read() -> None:
 
 async def test_a_command_changes_the_device() -> None:
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            await transport.async_command("video_route_2", 4)
+            await telnet.async_command("video_route_2", 4)
             await asyncio.sleep(0.2)
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
     assert fake.state.video_routes[1] == 4
 
 
 async def test_the_controls_http_cannot_reach_are_writable_here() -> None:
     """Output stream and input power have no CGI status endpoint at all."""
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            await transport.async_command("stream_1", False)
-            await transport.async_command("input_power_2", False)
+            await telnet.async_command("stream_1", False)
+            await telnet.async_command("input_power_2", False)
             await asyncio.sleep(0.2)
-            report = await transport.async_read_all()
+            report = await telnet.async_read_all()
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
     assert fake.state.stream[0] is False
     assert report.get("stream_1") is False
     assert report.get("input_power_2") is False
@@ -240,14 +240,14 @@ async def test_the_device_level_controls_round_trip_too() -> None:
     development box, making a two-minute round trip out of a two-second one.
     """
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            await transport.async_command("key_lock", True)
-            await transport.async_command("lcd_timeout", LcdTimeout.ALWAYS_ON)
+            await telnet.async_command("key_lock", True)
+            await telnet.async_command("lcd_timeout", LcdTimeout.ALWAYS_ON)
             await asyncio.sleep(0.2)
-            report = await transport.async_read_all()
+            report = await telnet.async_read_all()
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
     assert fake.state.key_lock is True
     assert fake.state.lcd_timeout == 0
@@ -262,13 +262,13 @@ async def test_the_fake_refuses_an_lcd_value_the_hardware_refuses() -> None:
     real hardware -- the failure mode a fake exists to prevent rather than to hide.
     """
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            await transport._send("SET LCD ON T4")
+            await telnet._send("SET LCD ON T4")
             await asyncio.sleep(0.2)
-            report = await transport.async_read_all()
+            report = await telnet.async_read_all()
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
     assert fake.state.lcd_timeout == 2, "the out-of-range value was accepted"
     assert report.get("lcd_timeout") is LcdTimeout.SECONDS_30
@@ -276,14 +276,14 @@ async def test_the_fake_refuses_an_lcd_value_the_hardware_refuses() -> None:
 
 async def test_writes_can_be_disabled_entirely() -> None:
     async with FakeMatrix() as fake:
-        transport = await _connected(fake, allow_writes=False)
+        telnet = await _connected(fake, allow_writes=False)
         try:
             fake.telnet_commands.clear()
             with pytest.raises(TelnetError):
-                await transport.async_command("video_route_1", 3)
+                await telnet.async_command("video_route_1", 3)
             await asyncio.sleep(0.1)
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
     assert not [c for c in fake.telnet_commands if c.upper().startswith("SET")]
 
 
@@ -376,23 +376,23 @@ async def test_commands_are_terminated_with_a_carriage_return_and_newline() -> N
     simply silent -- so it is worth pinning at the byte level rather than inferring it from the
     fake, which strips whitespace before matching and would accept a bare newline.
     """
-    transport = TelnetTransport("127.0.0.1:1")
+    telnet = TelnetTransport("127.0.0.1:1")
     recorder = _Recorder()
-    transport._writer = recorder  # type: ignore[assignment]
+    telnet._writer = recorder  # type: ignore[assignment]
 
-    await transport._send("GET STA")
+    await telnet._send("GET STA")
 
     assert recorder.written == b"GET STA\r\n"
 
 
 async def test_every_command_carries_the_terminator_not_just_the_first() -> None:
     """T-N7. Two commands must be two lines, not one run-on."""
-    transport = TelnetTransport("127.0.0.1:1")
+    telnet = TelnetTransport("127.0.0.1:1")
     recorder = _Recorder()
-    transport._writer = recorder  # type: ignore[assignment]
+    telnet._writer = recorder  # type: ignore[assignment]
 
-    await transport._send("SET OUT1 VS IN2")
-    await transport._send("GET STA")
+    await telnet._send("SET OUT1 VS IN2")
+    await telnet._send("GET STA")
 
     assert recorder.written == b"SET OUT1 VS IN2\r\nGET STA\r\n"
 
@@ -407,10 +407,10 @@ async def test_every_command_carries_the_terminator_not_just_the_first() -> None
 # nothing either way. Here the interleaving is stated rather than hoped for.
 
 
-def _pending_census(transport: TelnetTransport) -> asyncio.Future[DeviceReport]:
+def _pending_census(telnet: TelnetTransport) -> asyncio.Future[DeviceReport]:
     """Put the transport in the state ``async_read_all`` holds while awaiting a reply."""
     future: asyncio.Future[DeviceReport] = asyncio.get_running_loop().create_future()
-    transport._census = future
+    telnet._census = future
     return future
 
 
@@ -422,13 +422,13 @@ async def test_a_push_arriving_during_a_command_does_not_satisfy_the_census() ->
     set from it, and every entity would be created from that single value -- the rest of the
     matrix simply absent, with nothing anywhere reporting a fault.
     """
-    transport = TelnetTransport("127.0.0.1:1")
-    future = _pending_census(transport)
+    telnet = TelnetTransport("127.0.0.1:1")
+    future = _pending_census(telnet)
 
     pushed: list[DeviceReport] = []
-    transport.subscribe(pushed.append)
+    telnet.subscribe(pushed.append)
 
-    transport._dispatch(["OUT1 VS IN4\r\n"])
+    telnet._dispatch(["OUT1 VS IN4\r\n"])
 
     assert not future.done(), "a push resolved the pending census"
     assert [r.values for r in pushed] == [{"video_route_1": 4}]
@@ -438,12 +438,12 @@ async def test_a_push_arriving_during_a_command_does_not_satisfy_the_census() ->
 async def test_the_census_still_arrives_after_a_push_has_gone_by() -> None:
     """T-N10. The push must not consume the reply the caller is still waiting for."""
     async with FakeMatrix() as fake:
-        transport = TelnetTransport("127.0.0.1:1")
-        future = _pending_census(transport)
-        transport.subscribe(lambda _report: None)
+        telnet = TelnetTransport("127.0.0.1:1")
+        future = _pending_census(telnet)
+        telnet.subscribe(lambda _report: None)
 
-        transport._dispatch(["OUT1 VS IN4\r\n"])
-        transport._dispatch([fake.telnet_status()])
+        telnet._dispatch(["OUT1 VS IN4\r\n"])
+        telnet._dispatch([fake.telnet_status()])
 
         assert future.done()
         census = future.result()
@@ -460,10 +460,10 @@ async def test_a_push_batched_into_the_census_block_is_kept_not_dropped() -> Non
     because the block was classified as a census.
     """
     async with FakeMatrix() as fake:
-        transport = TelnetTransport("127.0.0.1:1")
-        future = _pending_census(transport)
+        telnet = TelnetTransport("127.0.0.1:1")
+        future = _pending_census(telnet)
 
-        transport._dispatch([fake.telnet_status(), "KEY LOCK ON\r\n"])
+        telnet._dispatch([fake.telnet_status(), "KEY LOCK ON\r\n"])
 
         census = future.result()
         assert census.complete is True
@@ -488,14 +488,14 @@ async def test_backoff_resets_after_a_successful_connect() -> None:
     and only in CI, because that plugin is not installed on the development box.
     """
     async with FakeMatrix() as fake:
-        transport = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
+        telnet = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
         for _ in range(5):
-            transport.backoff_delay()
-        await transport.async_connect()
+            telnet.backoff_delay()
+        await telnet.async_connect()
         try:
-            assert transport.backoff_delay() < 2.0  # back to the bottom of the ladder
+            assert telnet.backoff_delay() < 2.0  # back to the bottom of the ladder
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -521,20 +521,20 @@ async def test_the_session_is_reported_dead_once_the_peer_stops_talking() -> Non
     keep that to itself and simply return.
     """
     async with FakeMatrix(faults={"telnet-drops-idle"}) as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
-            assert transport.connected
+            assert telnet.connected
 
             # The fault closes the session after ~2 s of quiet, which is what a device going away
             # looks like from here.
             for _ in range(60):
                 await asyncio.sleep(0.1)
-                if not transport.connected:
+                if not telnet.connected:
                     break
 
-            assert not transport.connected, "the transport still claims a session that is gone"
+            assert not telnet.connected, "the transport still claims a session that is gone"
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
 
 async def test_a_refresh_reconnects_rather_than_failing_for_ever() -> None:
@@ -545,23 +545,23 @@ async def test_a_refresh_reconnects_rather_than_failing_for_ever() -> None:
     a refresh against a dropped session comes back with data instead of raising for ever.
     """
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
             # Kill the session underneath it, exactly as a power cut would.
             await fake.drop_telnet_session()
             for _ in range(60):
                 await asyncio.sleep(0.1)
-                if not transport.connected:
+                if not telnet.connected:
                     break
-            assert not transport.connected
+            assert not telnet.connected
 
-            report = await transport.async_refresh()
+            report = await telnet.async_refresh()
 
-            assert transport.connected, "the refresh did not re-establish the session"
+            assert telnet.connected, "the refresh did not re-establish the session"
             assert report.values, "reconnected but returned nothing"
             assert report.complete, "the reconnect should yield a full census"
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
 
 async def test_the_backoff_ladder_is_actually_driven_now() -> None:
@@ -571,20 +571,20 @@ async def test_the_backoff_ladder_is_actually_driven_now() -> None:
     was a ladder nothing climbed.
     """
     async with FakeMatrix() as fake:
-        transport = await _connected(fake)
+        telnet = await _connected(fake)
         try:
             await fake.drop_telnet_session()
             for _ in range(60):
                 await asyncio.sleep(0.1)
-                if not transport.connected:
+                if not telnet.connected:
                     break
-            before = transport._failures
-            await transport.async_refresh()
-            assert transport._failures != before or transport.connected, (
+            before = telnet._failures
+            await telnet.async_refresh()
+            assert telnet._failures != before or telnet.connected, (
                 "the reconnect path was not entered at all"
             )
         finally:
-            await transport.async_disconnect()
+            await telnet.async_disconnect()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -640,21 +640,21 @@ async def _connected_slow_to_stop(fake: FakeMatrix, monkeypatch, *, absorbs: boo
 
     The real loop still runs inside the stand-in, so the census at connect is read the usual way.
     """
-    transport = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
-    read_loop = _SlowToStop(transport._read_loop, absorbs=absorbs)
-    monkeypatch.setattr(transport, "_read_loop", read_loop)
-    await transport.async_connect()
+    telnet = TelnetTransport(f"127.0.0.1:{fake.telnet_port}")
+    read_loop = _SlowToStop(telnet._read_loop, absorbs=absorbs)
+    monkeypatch.setattr(telnet, "_read_loop", read_loop)
+    await telnet.async_connect()
     await read_loop.running.wait()
-    return transport, read_loop
+    return telnet, read_loop
 
 
-def _assert_disconnected(transport: TelnetTransport, read_loop, writer) -> None:
+def _assert_disconnected(telnet: TelnetTransport, read_loop, writer) -> None:
     """Everything a disconnect has to do: stop the read loop, close the socket, drop both."""
     assert read_loop.done(), "the read loop is still running"
-    assert transport._reader_task is None, "the transport still holds the read loop"
+    assert telnet._reader_task is None, "the transport still holds the read loop"
     assert writer.is_closing(), "the socket was never closed"
-    assert transport._writer is None and transport._reader is None, "the socket is still held"
-    assert not transport.connected
+    assert telnet._writer is None and telnet._reader is None, "the socket is still held"
+    assert not telnet.connected
 
 
 @LOOP_ENDINGS
@@ -663,10 +663,10 @@ async def test_a_caller_cancelled_during_disconnect_stays_cancelled(
 ) -> None:
     """The caller's cancellation reaches it, and the socket is still closed and released."""
     async with FakeMatrix() as fake:
-        transport, stand_in = await _connected_slow_to_stop(fake, monkeypatch, absorbs=absorbs)
-        read_loop, writer = transport._reader_task, transport._writer
+        telnet, stand_in = await _connected_slow_to_stop(fake, monkeypatch, absorbs=absorbs)
+        read_loop, writer = telnet._reader_task, telnet._writer
 
-        caller = asyncio.create_task(transport.async_disconnect())
+        caller = asyncio.create_task(telnet.async_disconnect())
         await stand_in.stopping.wait()  # the read loop has been cancelled and is winding down
         caller.cancel()
         await asyncio.wait([caller])
@@ -674,7 +674,7 @@ async def test_a_caller_cancelled_during_disconnect_stays_cancelled(
         assert caller.cancelled(), (
             "async_disconnect swallowed its caller's cancellation and returned normally"
         )
-        _assert_disconnected(transport, read_loop, writer)
+        _assert_disconnected(telnet, read_loop, writer)
 
 
 @LOOP_ENDINGS
@@ -683,12 +683,12 @@ async def test_a_plain_disconnect_waits_for_the_read_loop_and_returns(
 ) -> None:
     """With no cancelled caller, the loop's own CancelledError is swallowed and nothing raises."""
     async with FakeMatrix() as fake:
-        transport, stand_in = await _connected_slow_to_stop(fake, monkeypatch, absorbs=absorbs)
-        read_loop, writer = transport._reader_task, transport._writer
+        telnet, stand_in = await _connected_slow_to_stop(fake, monkeypatch, absorbs=absorbs)
+        read_loop, writer = telnet._reader_task, telnet._writer
 
-        await transport.async_disconnect()
+        await telnet.async_disconnect()
 
         assert stand_in.stopping.is_set(), "the read loop was never cancelled"
         current = asyncio.current_task()
         assert current is not None and current.cancelling() == 0
-        _assert_disconnected(transport, read_loop, writer)
+        _assert_disconnected(telnet, read_loop, writer)
