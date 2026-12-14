@@ -13,7 +13,7 @@ pytest-asyncio>=0.24
 # It was previously marked todo with the comment "has not been measured against the 95% bar",
 # which was accurate and unactionable: nothing in the repository could measure it.
 pytest-cov>=5.0
-ruff>=0.7
+ruff>=0.17.6
 
 # aiohttp backs both the vendored client and tools/fake_avpro.py (the fake device is an
 # aiohttp.web app, so the fake needs no dependency of its own). Home Assistant ships aiohttp,
@@ -28,7 +28,7 @@ aiohttp>=3.9
 # it can install on the interpreter it finds: on Python 3.13 that was 2026.2.3, older than
 # hacs.json's minimum of 2026.8.0. A floor rather than `==` so the weekly run still picks up new
 # Home Assistant releases, which is what that run is for.
-pytest-homeassistant-custom-component>=0.13.363
+pytest-homeassistant-custom-component>=0.13.375
 
 # Used only by scripts/make_brand_icons.py to regenerate the brand assets. Never imported by the
 # integration, so manifest.json stays at requirements: [].
