@@ -21,7 +21,7 @@ ruff>=0.17.6
 # declared here because it would otherwise arrive only through
 # pytest-homeassistant-custom-component -- the one dependency deliberately unusable on the
 # Windows dev box -- and tests/ is supposed to run anywhere.
-aiohttp>=3.9
+aiohttp>=3.14.5
 
 # A FLOOR, and the number matters. 0.13.363 pins homeassistant 2026.9.0 and needs Python 3.14,
 # like every Home Assistant from 2026.3. Without the floor, pip resolves whatever Home Assistant
