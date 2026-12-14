@@ -147,6 +147,11 @@ class AvProClient:
         """Perform one GET and return the decoded body. Raises only on transport failure."""
         url = self._url(path)
         async with self._lock:
+            if self._session.closed:
+                # aiohttp raises RuntimeError for a closed session, not a ClientError, so without
+                # this it escapes every caller's handler. Home Assistant closes its shared session
+                # at the end of shutdown, while the signal poll may still be running.
+                raise AvProConnectionError(f"{self._host}: HTTP session closed")
             for attempt in (1, 2):
                 try:
                     async with self._session.get(

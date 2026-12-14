@@ -207,12 +207,15 @@ class SupplementedTransport:
             await asyncio.sleep(self._interval)
             try:
                 report = await self._read_signal()
-            except Exception:
+            except Exception as err:
                 # A task that dies takes signal with it permanently, and silently: nothing polls
                 # it again and no entity goes unavailable, because the rest of the transport is
                 # still perfectly healthy. Whatever the surprise was, the next tick may not hit
-                # it, so the loop survives and says so.
-                _LOGGER.exception("%s: signal poll raised; continuing", self.host)
+                # it, so the loop survives and says so, naming the type in case the traceback
+                # is not shown.
+                _LOGGER.exception(
+                    "%s: signal poll raised %s; continuing", self.host, type(err).__name__
+                )
                 continue
             if report:
                 self._dispatch(report)
