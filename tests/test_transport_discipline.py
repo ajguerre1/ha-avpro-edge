@@ -293,9 +293,6 @@ def test_the_contract_covers_what_callers_actually_use() -> None:
 
     This is the check that would have caught `connected`.
     """
-    import sys
-
-    sys.path.insert(0, str(COMPONENT / "ha_avpro_edge"))
     from avpro.transport import Transport
 
     declared = {name for name in dir(Transport) if not name.startswith("_")}
