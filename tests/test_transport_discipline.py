@@ -19,8 +19,10 @@ doubles device load and creates two sources of truth to reconcile.
 
 from __future__ import annotations
 
+import ast
 import io
 import re
+import textwrap
 import tokenize
 from pathlib import Path
 
@@ -43,27 +45,56 @@ SOCKET_APIS = (
     r"\bsocket\.socket\s*\(",
 )
 
+#: A connect call that names port 23 as its target on the same line.
+PORT_23_TARGET = re.compile(r"(connect|open_connection|create_connection)[^\n]{0,40}\b23\b")
+
+#: The literal 23, which the telnet client may write only where it declares ``TELNET_PORT``.
+PORT_23 = re.compile(r"\b23\b")
+
+#: An attribute reached through something named ``transport`` (``transport.x``,
+#: ``self.transport.x``, ``self._transport.x``), which T-T1's contract has to declare.
+TRANSPORT_ATTRIBUTE = re.compile(r"transport\.([a-z_][a-z0-9_]*)")
+
 
 def _python_files(*roots: Path) -> list[Path]:
     return sorted(path for root in roots if root.exists() for path in root.rglob("*.py"))
 
 
+#: Tokens that hold prose, not code: comments, string literals, and the text of an f-string or
+#: t-string, which Python 3.12 and later tokenize apart from the code between its braces.
+_PROSE_TOKENS = frozenset(
+    getattr(tokenize, name)
+    for name in ("COMMENT", "STRING", "FSTRING_MIDDLE", "TSTRING_MIDDLE")
+    if hasattr(tokenize, name)
+)
+
+
 def _code_only(path: Path) -> str:
-    """The file with comments and string literals stripped.
+    """The file with comments and string literals blanked out, and the code left where it was.
 
     This project documents its transport rules in prose that naturally contains the words a naive
     scan looks for, so scanning raw text would flag the explanation of a rule as a violation of it.
+
+    Each prose token is overwritten with spaces in place, keeping its line breaks, so the code
+    reads as it was written and a pattern can be written for it: ``socket.socket(`` stays
+    ``socket.socket(``. The first version joined the tokens it kept with spaces, which made every
+    ``a.b`` into ``a . b``, and the two patterns with a dot in them never matched (#22).
     """
     source = path.read_text(encoding="utf-8")
-    kept: list[str] = []
+    # tokenize numbers rows from 1 and columns within a row; this turns them into offsets.
+    row_starts = [0]
+    for line in io.StringIO(source).readlines():
+        row_starts.append(row_starts[-1] + len(line))
+    code = list(source)
     try:
         for token in tokenize.generate_tokens(io.StringIO(source).readline):
-            if token.type in (tokenize.COMMENT, tokenize.STRING):
-                continue
-            kept.append(token.string)
+            if token.type in _PROSE_TOKENS:
+                start = row_starts[token.start[0] - 1] + token.start[1]
+                end = row_starts[token.end[0] - 1] + token.end[1]
+                code[start:end] = re.sub(r"[^\n]", " ", source[start:end])
     except tokenize.TokenError:  # pragma: no cover - unparseable source
         return source
-    return " ".join(kept)
+    return "".join(code)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -96,11 +127,10 @@ def test_only_the_telnet_client_opens_a_socket_inside_the_integration() -> None:
 
 def test_port_23_is_named_only_by_the_telnet_client() -> None:
     """A bare 23 elsewhere is a magic number pointed at the matrix's control socket."""
-    pattern = re.compile(r"(connect|open_connection|create_connection)[^\n]{0,40}\b23\b")
     offenders = [
         str(path.relative_to(ROOT))
         for path in _python_files(COMPONENT)
-        if path != TELNET_CLIENT and pattern.search(_code_only(path))
+        if path != TELNET_CLIENT and PORT_23_TARGET.search(_code_only(path))
     ]
     assert not offenders, "port 23 targeted outside the telnet client:\n" + "\n".join(offenders)
 
@@ -108,7 +138,7 @@ def test_port_23_is_named_only_by_the_telnet_client() -> None:
 def test_the_telnet_client_declares_the_port_once_as_a_named_constant() -> None:
     code = _code_only(TELNET_CLIENT)
     assert "TELNET_PORT" in code
-    assert code.count(" 23 ") <= 2  # the constant's definition, and its use as a default
+    assert len(PORT_23.findall(code)) <= 2  # the constant's definition, and its use as a default
 
 
 # ---------------------------------------------------------------------------------------------
@@ -127,6 +157,103 @@ def test_the_scan_actually_found_files() -> None:
     """A guard that silently scans nothing passes forever."""
     assert len(_python_files(COMPONENT)) > 10
     assert TELNET_CLIENT.exists()
+
+
+# ---------------------------------------------------------------------------------------------
+# The checks catch what they look for
+# ---------------------------------------------------------------------------------------------
+#
+# Finding files is not enough: a check also has to be able to match. Two here never could (#22).
+# `_code_only` used to join the tokens it kept with spaces, so `socket.socket(` reached its
+# pattern as `socket . socket (` and `self.transport.connected` as `self . transport . connected`.
+# Both patterns with a dot in them matched nothing for as long as they existed, and every check
+# passed. Each test below plants the form a check forbids in a file, puts that file through
+# `_code_only` as the checks do, and uses the checks' own patterns, so a pattern that stops
+# matching fails here.
+
+#: The form each pattern forbids, written as code writes it. Keyed by the pattern, so a pattern
+#: added without a plant fails the tests below, and so does a plant whose pattern has gone.
+PLANTED = {
+    r"\btelnetlib\b": "import telnetlib\n",
+    r"\bopen_connection\s*\(": "reader, writer = await asyncio.open_connection(host, port)\n",
+    r"\bcreate_connection\s*\(": "await loop.create_connection(protocol, host, port)\n",
+    r"\bsocket\.socket\s*\(": "sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n",
+}
+
+
+def _plant(tmp_path: Path, body: str) -> Path:
+    """A file holding ``body`` as the body of a coroutine, the way a module would hold it.
+
+    It has to parse. ``_code_only`` returns an unparseable file as it is, prose and all, and a
+    pattern would then match the plant without the strip having run.
+    """
+    header = "async def planted(self, loop, host, port, protocol):\n"
+    source = header + textwrap.indent(body, "    ")
+    ast.parse(source)
+    path = tmp_path / "planted.py"
+    path.write_text(source, encoding="utf-8")
+    return path
+
+
+def test_every_pattern_has_a_plant() -> None:
+    assert set(PLANTED) == {*FORBIDDEN_EVERYWHERE, *SOCKET_APIS}
+
+
+def test_every_forbidden_call_is_caught(tmp_path: Path) -> None:
+    missed = [
+        pattern
+        for pattern in (*FORBIDDEN_EVERYWHERE, *SOCKET_APIS)
+        if pattern not in PLANTED
+        or not re.search(pattern, _code_only(_plant(tmp_path, PLANTED[pattern])))
+    ]
+    assert not missed, f"these patterns miss the code they forbid: {missed}"
+
+
+def test_a_connection_to_port_23_is_caught(tmp_path: Path) -> None:
+    code = _code_only(_plant(tmp_path, "await asyncio.open_connection(host, 23)\n"))
+    assert PORT_23_TARGET.search(code)
+
+
+def test_each_23_in_the_telnet_client_is_counted(tmp_path: Path) -> None:
+    body = "TELNET_PORT = 23\nawait asyncio.open_connection(host, 23)\nreturn port == 23\n"
+    assert len(PORT_23.findall(_code_only(_plant(tmp_path, body)))) == 3
+
+
+def test_an_attribute_reached_through_a_transport_is_caught(tmp_path: Path) -> None:
+    """Including inside an f-string's braces, which hold code, not prose."""
+    body = (
+        "if self.transport.connected:\n"
+        "    await self._transport.async_command(host, port)\n"
+        'return f"{transport.name} is up"\n'
+    )
+    found = set(TRANSPORT_ATTRIBUTE.findall(_code_only(_plant(tmp_path, body))))
+    assert found == {"connected", "async_command", "name"}
+
+
+def test_prose_about_a_rule_does_not_trip_it(tmp_path: Path) -> None:
+    """What ``_code_only`` is for: prose that explains a rule says the words the rule forbids.
+
+    Every forbidden form goes in a docstring, a comment, a string and an f-string's text, and no
+    check may match any of them.
+    """
+    forms = [
+        *(body.strip() for body in PLANTED.values()),
+        "await asyncio.open_connection(host, 23)",
+        "if self.transport.connected:",
+    ]
+    lines = ['"""' + " ".join(forms) + '"""']
+    for index, form in enumerate(forms):
+        lines += [f"# {form}", f"said_{index} = {form!r}", f"shown_{index} = f{form!r}"]
+    code = _code_only(_plant(tmp_path, "\n".join(lines) + "\n"))
+
+    patterns = [
+        *map(re.compile, (*FORBIDDEN_EVERYWHERE, *SOCKET_APIS)),
+        PORT_23_TARGET,
+        PORT_23,
+        TRANSPORT_ATTRIBUTE,
+    ]
+    tripped = [pattern.pattern for pattern in patterns if pattern.search(code)]
+    assert not tripped, f"prose tripped these patterns: {tripped}"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -301,7 +428,7 @@ def test_the_contract_covers_what_callers_actually_use() -> None:
 
     used = set()
     for path in [*_python_files(COMPONENT), *(ROOT / "tests").rglob("test_*.py")]:
-        used |= set(re.findall(r"transport\.([a-z_][a-z0-9_]*)", _code_only(path)))
+        used |= set(TRANSPORT_ATTRIBUTE.findall(_code_only(path)))
 
     undeclared = used - declared - exempt
     assert not undeclared, (
