@@ -38,7 +38,7 @@ from .client import AvProClient, AvProConnectionError
 from .http_decode import decode
 from .protocol import StatusEndpoint
 from .report import EMPTY, DeviceReport
-from .transport import Transport, TransportCapabilities
+from .transport import Transport, TransportCapabilities, async_stop_task
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -123,15 +123,18 @@ class SupplementedTransport:
         self._task = asyncio.create_task(self._poll_signal())
 
     async def async_disconnect(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
+        try:
+            if self._task is not None:
+                await async_stop_task(self._task)
+        finally:
+            # Runs even when the caller is cancelled while the poll winds down. The cancellation
+            # still reaches the caller, once the poll, the subscription and the primary's socket
+            # have been let go.
             self._task = None
-        if self._unsubscribe_primary is not None:
-            self._unsubscribe_primary()
-            self._unsubscribe_primary = None
-        await self._primary.async_disconnect()
+            if self._unsubscribe_primary is not None:
+                self._unsubscribe_primary()
+                self._unsubscribe_primary = None
+            await self._primary.async_disconnect()
 
     def subscribe(self, on_report: Callable[[DeviceReport], None]) -> Callable[[], None]:
         self._subscribers.append(on_report)

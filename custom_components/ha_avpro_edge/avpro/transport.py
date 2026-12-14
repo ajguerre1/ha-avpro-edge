@@ -1,6 +1,6 @@
-"""The interface both wires satisfy.
+"""The interface both wires satisfy, and the one helper their disconnects share.
 
-Pure declaration. No I/O, no Home Assistant imports.
+Declarations, plus :func:`async_stop_task`. No I/O, no Home Assistant imports.
 
 The coordinator talks to a ``Transport`` and never to a telnet or HTTP client directly, so adding
 the second wire changed no code above this line. ``subscribe`` exists on both implementations even
@@ -10,6 +10,7 @@ push as an early result when it is True, rather than branching on which transpor
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
@@ -122,3 +123,39 @@ class Transport(Protocol):
         A transport that never pushes still accepts a subscriber and simply never calls it, so
         the coordinator has no special case.
         """
+
+
+async def async_stop_task(task: asyncio.Task[Any]) -> None:
+    """Cancel a background task and wait for it to end, without hiding the caller's cancellation.
+
+    The CancelledError the stopped task ends with is expected, and is swallowed. The caller's own
+    is not. Both disconnects used to wait inside ``contextlib.suppress(asyncio.CancelledError)``,
+    and if the caller was cancelled during the wait (Home Assistant cancelling an unload that ran
+    too long, say), asyncio passed that cancellation on to the task being awaited. It came back
+    as the same CancelledError the task was always going to end with, the suppression swallowed
+    both, and the caller carried on as if it had never been cancelled. ``cancelling()`` tells the
+    two apart: it counts the caller's pending cancellation requests, and stopping the task never
+    adds to it.
+
+    A task can also absorb the cancellation passed on to it and return normally, and then the
+    wait returns without raising. The count still holds the request, so it is checked after a
+    normal return too.
+
+    Anything else the task ended with propagates, as it did before. Callers do their own cleanup
+    in ``finally``, so it still happens when this raises.
+    """
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        if _cancelling():
+            raise
+        return
+    if _cancelling():
+        raise asyncio.CancelledError
+
+
+def _cancelling() -> bool:
+    """Whether the running task has a cancellation request still pending."""
+    current = asyncio.current_task()
+    return current is not None and current.cancelling() > 0
